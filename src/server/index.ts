@@ -50,18 +50,23 @@ function createApp(): Express {
       try {
         req.body = JSON.parse(raw);
       } catch (err) {
+        // V8's JSON error message quotes the body around the error position -
+        // i.e. chat content. Never log or return it (unless DEBUG_BODY).
         const msg = err instanceof Error ? err.message : String(err);
-        console.error("[Body parse error]:", msg);
+        const position = /position (\d+)/.exec(msg)?.[1];
+        console.error("[Body parse error]: invalid JSON", {
+          length: raw.length,
+          ...(position ? { position: Number(position) } : {}),
+          method: req.method,
+          url: req.originalUrl,
+        });
         if (process.env.DEBUG_BODY) {
+          console.error("[Body parse error]:", msg);
           console.error("[Body raw]:", raw.substring(0, 300));
-        } else {
-          console.error("[Body metadata]:", {
-            length: raw.length,
-            method: req.method,
-            url: req.originalUrl,
-          });
         }
-        return next(err);
+        const parseErr = new Error("Request body is not valid JSON") as Error & { type?: string };
+        parseErr.type = "entity.parse.failed";
+        return next(parseErr);
       }
     }
     next();
@@ -113,7 +118,13 @@ function createApp(): Express {
 
   // Error handler
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
-    const bodyErr = err as Error & { type?: string; status?: number; length?: number; limit?: number };
+    const bodyErr = err as Error & { type?: string; length?: number; limit?: number };
+    if (bodyErr.type === "entity.parse.failed") {
+      res.status(400).json({
+        error: { message: "Request body is not valid JSON", type: "invalid_request_error", code: "invalid_json" },
+      });
+      return;
+    }
     if (bodyErr.type === "entity.too.large") {
       const mb = (n?: number) => (typeof n === "number" ? `${(n / 1048576).toFixed(1)} MB` : "unknown");
       console.error(

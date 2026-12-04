@@ -180,3 +180,26 @@ describe("default config dir", () => {
     }
   });
 });
+
+describe("invalid JSON body", { timeout: 30_000 }, () => {
+  it("answers 400 without echoing or logging any part of the body", async () => {
+    const logged: string[] = [];
+    const origErr = console.error;
+    console.error = (...a: unknown[]) => { logged.push(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")); };
+    try {
+      const r = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: auth(API_KEY),
+        body: '{"messages": [PRIVATE-CHAT-TEXT',
+      });
+      assert.equal(r.status, 400);
+      const text = await r.text();
+      assert.doesNotMatch(text, /PRIVATE/);
+      assert.equal(JSON.parse(text).error.code, "invalid_json");
+    } finally {
+      console.error = origErr;
+    }
+    assert.ok(logged.some((l) => l.includes("invalid JSON")));
+    assert.ok(!logged.some((l) => l.includes("PRIVATE")), logged.join("\n"));
+  });
+});
