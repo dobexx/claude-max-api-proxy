@@ -10,6 +10,7 @@ import { EventEmitter } from "events";
 import fs from "fs/promises";
 import { readFileSync } from "fs";
 import path from "path";
+import { homedir } from "os";
 import type {
   ClaudeCliMessage,
   ClaudeCliAssistant,
@@ -203,6 +204,31 @@ function cliSupportsThinkingDisplay(): boolean {
 }
 
 /**
+ * The CLI's config directory when no account routing applies:
+ * CLAUDE_CONFIG_DIR, else <home>/.claude. Falls back to os.homedir() when
+ * HOME is unset (some service managers) instead of checking "undefined/.claude".
+ */
+export function defaultClaudeConfigDir(): string {
+  if (process.env.CLAUDE_CONFIG_DIR) return process.env.CLAUDE_CONFIG_DIR;
+  let home = process.env.HOME || process.env.USERPROFILE || "";
+  if (!home) {
+    try {
+      home = homedir();
+    } catch {
+      home = "";
+    }
+  }
+  return home ? path.join(home, ".claude") : "";
+}
+
+/** Number of Claude CLI chat processes currently running (for GET /stats) */
+let runningSubprocesses = 0;
+
+export function runningSubprocessCount(): number {
+  return runningSubprocesses;
+}
+
+/**
  * Anthropic (via Cloudflare) rejected the request with an HTML error page
  * instead of an API answer, e.g. "Failed to authenticate. API Error: 403
  * Attention Required! | Cloudflare" during an outage at Anthropic. The CLI
@@ -300,7 +326,7 @@ const OPENCLAW_TOOL_MAPPING_PROMPT = [
  */
 let resolvedClaudeBin: { bin: string; shell: boolean } | null = null;
 
-function resolveClaudeBin(): { bin: string; shell: boolean } {
+export function resolveClaudeBin(): { bin: string; shell: boolean } {
   if (process.env.CLAUDE_BIN) {
     // Environment overrides are intentionally not cached. This lets callers
     // temporarily select a binary without contaminating later resolutions.
@@ -515,10 +541,12 @@ export class ClaudeSubprocess extends EventEmitter {
           shell,
         });
 
+        this.markRunning();
         this.armTimeout(timeout);
 
         // Handle spawn errors (e.g., claude not found)
         this.process.on("error", (err) => {
+          this.markStopped();
           this.clearTimeout();
           this.cleanupSystemPromptFile();
           if (err.message.includes("ENOENT")) {
@@ -572,8 +600,13 @@ export class ClaudeSubprocess extends EventEmitter {
           }
           this.clearTimeout();
           this.cleanupSystemPromptFile();
-          // Process any remaining buffer
+          this.markStopped();
+          // Process any remaining buffer. Append a newline first: an
+          // unterminated final line (no trailing \n from the CLI) would
+          // otherwise be kept as "incomplete" and dropped - typically the
+          // result event, which leaves the client with an empty answer.
           if (this.buffer.trim()) {
+            this.buffer += "\n";
             this.processBuffer();
           }
           this.emit("close", code);
@@ -747,6 +780,20 @@ export class ClaudeSubprocess extends EventEmitter {
    */
   hasAuthError(): boolean {
     return isAuthError(this.stderrBuffer, this.exitCode);
+  }
+
+  private counted = false;
+
+  private markRunning(): void {
+    if (this.counted) return;
+    this.counted = true;
+    runningSubprocesses++;
+  }
+
+  private markStopped(): void {
+    if (!this.counted) return;
+    this.counted = false;
+    runningSubprocesses = Math.max(0, runningSubprocesses - 1);
   }
 
   /** True if stderr shows Anthropic/Cloudflare rejecting the request (outage) */

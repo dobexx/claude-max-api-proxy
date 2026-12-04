@@ -7,7 +7,7 @@
 import type { Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { existsSync, readdirSync } from "fs";
-import { isAuthError } from "../subprocess/manager.js";
+import { isAuthError, defaultClaudeConfigDir, runningSubprocessCount } from "../subprocess/manager.js";
 import { RoutedSubprocess } from "../accounts/routed.js";
 import { accountsEnabled, hasAnyCredentials, affinityKey } from "../accounts/pool.js";
 import { openaiToCli, openaiToCliDelta } from "../adapter/openai-to-cli.js";
@@ -26,6 +26,7 @@ import {
   continueToolRun,
   startToolRun,
   hasTrailingToolResults,
+  toolRunStats,
 } from "./tool-runs.js";
 
 /**
@@ -35,7 +36,8 @@ import {
  */
 function hasClaudeCredentials(): boolean {
   if (accountsEnabled()) return hasAnyCredentials();
-  const dir = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
+  const dir = defaultClaudeConfigDir();
+  if (!dir) return false;
   try {
     if (!existsSync(dir)) return false;
     return readdirSync(dir).some((f) => f.endsWith(".json"));
@@ -783,6 +785,28 @@ export function handleModels(_req: Request, res: Response): void {
  *
  * Health check endpoint
  */
+/**
+ * GET /stats - process memory, uptime and running Claude CLI processes.
+ * Protected by the API key (unlike /health). Long tool loops count as
+ * running while the CLI waits for the client's tool results.
+ */
+export function handleStats(_req: Request, res: Response): void {
+  const mem = process.memoryUsage();
+  const toMB = (bytes: number) => Math.round((bytes / 1024 / 1024) * 10) / 10;
+  res.json({
+    timestamp: new Date().toISOString(),
+    uptime_seconds: Math.floor(process.uptime()),
+    memory_mb: {
+      rss: toMB(mem.rss),
+      heap_used: toMB(mem.heapUsed),
+      heap_total: toMB(mem.heapTotal),
+      external: toMB(mem.external),
+    },
+    active_subprocesses: runningSubprocessCount(),
+    tool_runs: toolRunStats(),
+  });
+}
+
 export function handleHealth(_req: Request, res: Response): void {
   res.json({
     status: "ok",

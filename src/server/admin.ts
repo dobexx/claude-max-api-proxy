@@ -20,7 +20,7 @@
 import { Router, type Request } from "express";
 import { spawn, ChildProcess } from "child_process";
 import { mkdirSync } from "fs";
-import { buildCliEnv } from "../subprocess/manager.js";
+import { buildCliEnv, resolveClaudeBin } from "../subprocess/manager.js";
 import {
   accountsEnabled,
   getAccounts,
@@ -126,9 +126,11 @@ export function createAdminRouter(): Router {
     let proc: ChildProcess;
     try {
       if (account) mkdirSync(account.configDir, { recursive: true, mode: 0o700 });
-      proc = spawn(process.env.CLAUDE_BIN || "claude", ["auth", "login"], {
+      const { bin, shell } = resolveClaudeBin();
+      proc = spawn(bin, ["auth", "login"], {
         stdio: ["pipe", "pipe", "pipe"],
         env: buildCliEnv(account?.configDir),
+        shell,
       });
     } catch (err) {
       res.status(500).json({
@@ -137,7 +139,9 @@ export function createAdminRouter(): Router {
       return;
     }
 
-    session = {
+    // Every handler below is bound to THIS flow: a cancelled or superseded
+    // flow must not touch the state of a newer one.
+    const current: ReloginSession = {
       state: "awaiting_code",
       account: account?.name ?? null,
       url: null,
@@ -146,14 +150,25 @@ export function createAdminRouter(): Router {
       proc,
       buffer: "",
     };
+    session = current;
+
+    // Spawn failures (binary missing, EACCES) arrive as an "error" event -
+    // without a handler they would crash the whole proxy
+    proc.on("error", (err) => {
+      if (session !== current) return;
+      current.state = "failed";
+      current.detail = `Failed to run claude auth login: ${err.message}`;
+      current.proc = null;
+      console.error(`[Admin] Relogin spawn error: ${err.message}`);
+    });
 
     const onData = (chunk: Buffer) => {
-      if (!session) return;
-      session.buffer += chunk.toString();
-      if (!session.url) {
-        session.url = extractUrl(session.buffer);
-        if (session.url) {
-          console.log(`[Admin] Relogin URL ready${session.account ? ` (account ${session.account})` : ""}`);
+      if (session !== current) return;
+      current.buffer += chunk.toString();
+      if (!current.url) {
+        current.url = extractUrl(current.buffer);
+        if (current.url) {
+          console.log(`[Admin] Relogin URL ready${current.account ? ` (account ${current.account})` : ""}`);
         }
       }
     };
@@ -161,34 +176,42 @@ export function createAdminRouter(): Router {
     proc.stderr?.on("data", onData);
 
     proc.on("close", (code) => {
-      if (!session) return;
-      if (session.state === "success") return; // already completed via /complete
-      session.state = code === 0 ? "success" : "failed";
-      session.detail = `claude auth login exited with code ${code}`;
-      session.proc = null;
-      console.log(`[Admin] Relogin process closed: ${session.state}`);
+      if (session !== current) return;
+      if (current.state === "success") return; // already completed via /complete
+      if (current.state === "failed") return; // spawn error already reported
+      current.state = code === 0 ? "success" : "failed";
+      current.detail = `claude auth login exited with code ${code}`;
+      current.proc = null;
+      console.log(`[Admin] Relogin process closed: ${current.state}`);
     });
 
     // Give the CLI a moment to print the URL before responding
     const deadline = Date.now() + 8000;
     const poll = setInterval(() => {
-      if (!session) {
+      if (session !== current) {
         clearInterval(poll);
+        if (!res.headersSent) {
+          res.status(409).json({ state: "idle", note: "Login flow was cancelled or superseded" });
+        }
         return;
       }
-      if (session.url || Date.now() > deadline) {
+      if (current.url || current.state === "failed" || Date.now() > deadline) {
         clearInterval(poll);
-        if (session.url) {
+        if (current.state === "failed") {
+          res.status(502).json({
+            error: { message: current.detail || "claude auth login failed", type: "server_error", code: null },
+          });
+        } else if (current.url) {
           res.json({
-            state: session.state,
-            ...(session.account ? { account: session.account } : {}),
-            url: session.url,
+            state: current.state,
+            ...(current.account ? { account: current.account } : {}),
+            url: current.url,
             instructions:
               "Open the URL in a browser, authorize, then POST the returned code to /admin/relogin/complete",
           });
         } else {
           res.status(202).json({
-            state: session.state,
+            state: current.state,
             url: null,
             note: "CLI started but has not printed a URL yet - poll GET /admin/relogin/status",
           });

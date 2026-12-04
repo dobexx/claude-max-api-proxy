@@ -10,7 +10,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { startServer, stopServer, getBodyLimit } from "./index.js";
-import { verifyClaude, isExternalMcpAllowed, isClaudeMemoryEnabled } from "../subprocess/manager.js";
+import { verifyClaude, isExternalMcpAllowed, isClaudeMemoryEnabled, defaultClaudeConfigDir } from "../subprocess/manager.js";
 import { sweepStaleTempFiles } from "../subprocess/temp-files.js";
 import { initApiKey, initAdminKey } from "./auth.js";
 import { getSystemPromptMode, isOpenClawMappingEnabled } from "../adapter/system-prompt.js";
@@ -118,8 +118,7 @@ async function main(): Promise<void> {
     }
     console.log("");
   }
-  const home = process.env.HOME || "";
-  const configDir = process.env.CLAUDE_CONFIG_DIR || (home ? `${home}/.claude` : "");
+  const configDir = defaultClaudeConfigDir();
   let hasCredentials = false;
   try {
     hasCredentials =

@@ -705,6 +705,13 @@ class ToolRun {
 
 // ─── Public entry points (used by routes.ts) ────────────────────────
 
+/** Open tool runs (for GET /stats): parked = waiting for the client's tool results */
+export function toolRunStats(): { active: number; parked: number } {
+  let parked = 0;
+  for (const r of runs) if (r.isParked) parked++;
+  return { active: runs.size, parked };
+}
+
 export function hasTrailingToolResults(messages: OpenAIChatMessage[]): boolean {
   return messages.length > 0 && messages[messages.length - 1].role === "tool";
 }
