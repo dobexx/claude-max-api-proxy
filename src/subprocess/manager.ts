@@ -28,7 +28,7 @@ import {
   isThinkingDelta,
 } from "../types/claude-cli.js";
 import type { ClaudeModel, CliImage, ClaudeEffort } from "../adapter/openai-to-cli.js";
-import { isOpenClawMappingEnabled } from "../adapter/system-prompt.js";
+import { isLeanCli, isOpenClawMappingEnabled } from "../adapter/system-prompt.js";
 import {
   SYSTEM_PROMPT_PREFIX,
   tempPath,
@@ -447,10 +447,19 @@ export function isClaudeMemoryEnabled(): boolean {
   return ["on", "1", "true", "yes"].includes(raw);
 }
 
-/** Environment for the CLI subprocess (configDir: account-specific CLAUDE_CONFIG_DIR) */
+/** Env vars holding the proxy's own secrets - never handed to the CLI */
+function isProxySecret(name: string): boolean {
+  return name === "PROXY_API_KEY" || name === "PROXY_ADMIN_KEY" || name.startsWith("ANTHROPIC_KEY_");
+}
+
+/**
+ * Environment for the CLI subprocess (configDir: account-specific CLAUDE_CONFIG_DIR).
+ * The proxy's own secrets (API/admin key, keys of API accounts) are left out:
+ * the CLI never needs them, and nothing it runs may see them.
+ */
 export function buildCliEnv(configDir?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => k !== "CLAUDECODE")
+    Object.entries(process.env).filter(([k]) => k !== "CLAUDECODE" && !isProxySecret(k))
   );
   if (configDir) {
     env.CLAUDE_CONFIG_DIR = configDir;
@@ -638,18 +647,28 @@ export class ClaudeSubprocess extends EventEmitter {
       // Prompt is passed via stdin (avoids E2BIG on large inputs)
     ];
 
+    // CLI_LEAN (default on, see isLeanCli): the CLI behaves like a plain model
+    // call - Claude Code's system prompt (~2.4k tokens) and its built-in tools
+    // (~19.6k tokens) never reach the model.
+    const lean = isLeanCli();
+
     // Client system prompt (SYSTEM_PROMPT_MODE=append|replace). replace swaps
-    // out Claude Code's default system prompt; append adds to it.
-    if (this.systemPromptFile && options.systemPromptMode === "replace") {
+    // out Claude Code's default system prompt; append adds to it. Lean mode
+    // always replaces it - with an empty prompt when the client sends none
+    // (e.g. OpenWebUI title/tag requests), so the default never applies.
+    if (this.systemPromptFile && (lean || options.systemPromptMode === "replace")) {
       args.push("--system-prompt-file", this.systemPromptFile);
     } else if (this.systemPromptFile) {
       args.push("--append-system-prompt-file", this.systemPromptFile);
+    } else if (lean) {
+      args.push("--system-prompt", "");
     }
 
     // The OpenClaw mapping points tool names at Bash/Read/... - meaningless
-    // (and misleading) when the client brings its own tools instead.
+    // (and misleading) when the client brings its own tools or when there are
+    // no built-in tools at all (lean mode).
     // OPENCLAW_TOOL_MAPPING=off drops it for non-OpenClaw clients (OpenWebUI).
-    if (!options.disableBuiltinTools && isOpenClawMappingEnabled()) {
+    if (!lean && !options.disableBuiltinTools && isOpenClawMappingEnabled()) {
       args.push("--append-system-prompt", OPENCLAW_TOOL_MAPPING_PROMPT);
     }
 
@@ -669,10 +688,18 @@ export class ClaudeSubprocess extends EventEmitter {
       args.push("--input-format", "stream-json");
     }
 
-    // Client-provided tools (OpenAI function calling): the CLI must NOT execute
-    // anything itself - no Bash, no Read, nothing. Execution happens client-side.
-    if (options.disableBuiltinTools) {
+    // No built-in tools (Bash, Read, Edit, WebSearch, ...): always in lean
+    // mode, otherwise when the client brings its own tools (OpenAI function
+    // calling) - the CLI must NOT execute anything itself, execution happens
+    // client-side. Client tools reach the model through the MCP bridge.
+    if (lean || options.disableBuiltinTools) {
       args.push("--tools", "");
+    }
+
+    // Lean: no settings files (hooks, permissions, env overrides) from the
+    // account config dirs or the working directory
+    if (lean) {
+      args.push("--setting-sources", "");
     }
 
     if (options.sessionId && options.resume) {

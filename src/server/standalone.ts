@@ -13,7 +13,7 @@ import { startServer, stopServer, getBodyLimit } from "./index.js";
 import { verifyClaude, isExternalMcpAllowed, isClaudeMemoryEnabled, defaultClaudeConfigDir } from "../subprocess/manager.js";
 import { sweepStaleTempFiles } from "../subprocess/temp-files.js";
 import { initApiKey, initAdminKey } from "./auth.js";
-import { getSystemPromptMode, isOpenClawMappingEnabled } from "../adapter/system-prompt.js";
+import { getSystemPromptMode, isLeanCli, isOpenClawMappingEnabled } from "../adapter/system-prompt.js";
 import {
   accountsEnabled,
   getAccounts,
@@ -144,7 +144,9 @@ async function main(): Promise<void> {
   try {
     await startServer({ port, host });
     console.log(
-      `[Prompt] System prompt mode: ${getSystemPromptMode()} | OpenClaw tool mapping: ${isOpenClawMappingEnabled() ? "on" : "off"}`
+      isLeanCli()
+        ? `[Prompt] Lean CLI: on - no built-in tools, no Claude Code system prompt, no settings files | client system prompt: ${getSystemPromptMode() === "wrap" ? "wrap" : "replace"}`
+        : `[Prompt] Lean CLI: off | System prompt mode: ${getSystemPromptMode()} | OpenClaw tool mapping: ${isOpenClawMappingEnabled() ? "on" : "off"}`
     );
     console.log(
       isExternalMcpAllowed()

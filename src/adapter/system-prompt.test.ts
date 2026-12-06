@@ -19,6 +19,9 @@ import {
 import type { OpenAIChatRequest } from "../types/openai.js";
 
 const savedEnv = { ...process.env };
+// These tests cover the agent mode (Claude Code's own prompt and tools).
+// Lean mode, the default, is covered by subprocess/lean-cli.test.ts.
+process.env.CLI_LEAN = "off";
 afterEach(() => {
   delete process.env.SYSTEM_PROMPT_MODE;
   delete process.env.OPENCLAW_TOOL_MAPPING;

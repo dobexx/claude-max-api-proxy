@@ -41,3 +41,20 @@ export function isOpenClawMappingEnabled(): boolean {
   const raw = (process.env.OPENCLAW_TOOL_MAPPING ?? "on").trim().toLowerCase();
   return !OFF_VALUES.includes(raw);
 }
+
+/**
+ * CLI_LEAN (on|off, default on): run the Claude CLI like a plain model call.
+ *   - no built-in tools (Bash, Read, Edit, WebSearch, ...) - client tools keep
+ *     working through the MCP bridge
+ *   - no Claude Code system prompt: the client's system prompt replaces it
+ *     (whatever SYSTEM_PROMPT_MODE says, except wrap); without one the model
+ *     gets none, like a direct API call
+ *   - no settings files (hooks, permissions, env overrides)
+ * Saves ~22k prompt tokens on requests without client tools (OpenWebUI task
+ * requests such as titles and tags) and keeps the model out of the container.
+ * CLI_LEAN=off restores the agent behavior (e.g. OpenClaw with Bash/Read).
+ */
+export function isLeanCli(): boolean {
+  const raw = (process.env.CLI_LEAN ?? "on").trim().toLowerCase();
+  return !OFF_VALUES.includes(raw);
+}
