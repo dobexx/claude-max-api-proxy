@@ -200,3 +200,24 @@ Im Log steht jede Zuordnung, z. B. `[Accounts] chat 62b08c56 -> jungherz (new ch
 ## ⚠️ Hinweis zu Kosten & Limits
 
 Seit Juni 2026 trennt Anthropic interaktive Nutzung (Abo-Flatrate) und programmatische Nutzung (separater **Agent-SDK-Credit**: 20 $ Pro / 100 $ Max 5x / 200 $ Max 20x pro Monat, nicht übertragbar). Dieser Proxy nutzt `claude -p` und fällt damit in den Credit-Topf. Ist der aufgebraucht, wird zu API-Preisen weiter abgerechnet – setze in der Anthropic-Konsole ein Ausgaben-Limit.
+
+## API-Accounts (Guthaben über die Messages API)
+
+Neben den Abos (CLI) kann der Proxy Anfragen direkt über die Anthropic Messages API beantworten – z. B. mit dem monatlichen API-Guthaben einer Console-Organisation. Standardmäßig **aus**.
+
+| Variable | Default | Bedeutung |
+|---|---|---|
+| `API_ACCOUNTS` | – (aus) | z. B. `loupz,jungherz` – Hauptschalter |
+| `ANTHROPIC_KEY_<NAME>` | – | API-Key des Accounts (nie `ANTHROPIC_API_KEY` verwenden – den würde die CLI nutzen) |
+| `API_BUDGET_<NAME>` | `200` | Guthaben in USD je Zeitraum |
+| `API_PERIOD_<NAME>` | Kalendermonat | `2026-11-13..2026-12-16` (Gewährung..Verfall), danach monatlich fortgeschrieben |
+| `API_ROUTING` | `pace` | `pace`: API, solange der Verbrauch unter Budget × verstrichenem Anteil des Zeitraums liegt (früher verfallendes Guthaben zuerst). `api-first:<Prozent>`: API bis zu diesem Anteil des Budgets. `sub-first`: API nur, wenn kein Abo mehr Luft hat. In jedem Modus übernimmt die API, wenn alle Abos über der Schwelle sind. |
+| `API_CACHE_TTL` | `1h` | Prompt-Cache-Dauer (`5m` oder `1h`) |
+| `API_MAX_TOKENS` | `32000` | max_tokens, wenn der Client keins schickt |
+| `ANTHROPIC_API_BASE` | `https://api.anthropic.com` | nur für Tests |
+
+- **Ausweichen:** Leeres Guthaben (402, 429 `enforced_spend_limit_reached`, 400 Spend-Limit) sperrt den Account bis zum Ende des Zeitraums; Rate-Limit, Überlastung oder abgelehnter Key pausieren ihn kurz. Kommt der Fehler vor der ersten Ausgabe, beantwortet der nächste Account oder das Abo die Anfrage.
+- **Chat-Bindung:** Ein Chat bleibt `ACCOUNT_STICKY_MINUTES` lang auf seiner Route (API-Account oder Abo), damit der Prompt-Cache greift.
+- **Denkblöcke:** OpenWebUI schickt Claudes Denkblöcke nicht zurück. Der Proxy hält sie 60 Minuten im Speicher (nur RAM) und setzt sie bei Tool-Schleifen und Folgefragen wieder ein.
+- **Verbrauchsbuch:** `$ACCOUNTS_DIR/api-ledger.json` – Kosten und Token je Account und Tag, Sperren, Chat-Zuordnung (Hashes). Keine Inhalte, keine Keys.
+- **Status:** `GET /admin/accounts` enthält unter `api` Budget, Verbrauch, Soll (`pace_usd`), Zeitraum und Status je API-Account.

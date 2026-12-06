@@ -11,6 +11,7 @@ import { isAuthError, defaultClaudeConfigDir, runningSubprocessCount } from "../
 import { RoutedSubprocess } from "../accounts/routed.js";
 import { accountsEnabled, hasAnyCredentials, affinityKey } from "../accounts/pool.js";
 import { openaiToCli, openaiToCliDelta } from "../adapter/openai-to-cli.js";
+import { tryApiRoute } from "../api/route.js";
 import {
   cliResultToOpenai,
   createDoneChunk,
@@ -141,6 +142,10 @@ export async function handleChatCompletions(
       });
       return;
     }
+
+    // API accounts (API_ACCOUNTS, default off): the request may be answered
+    // through the Messages API; false = subscription (CLI) as usual
+    if (await tryApiRoute(req, res, requestId, stream)) return;
 
     // Fresh container without any login: answer upfront instead of
     // letting the request run into the CLI's onboarding failure

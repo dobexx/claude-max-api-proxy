@@ -33,6 +33,7 @@ import {
   type AccountState,
 } from "../accounts/pool.js";
 import { queryUsage, refreshAccount, parseUsage as parseUsageText } from "../accounts/usage.js";
+import { apiStatus } from "../api/accounts.js";
 
 type ReloginState = "idle" | "awaiting_code" | "success" | "failed";
 
@@ -361,7 +362,7 @@ export function createAdminRouter(): Router {
    */
   router.get("/accounts", (_req, res) => {
     if (!accountsEnabled()) {
-      res.json({ enabled: false, note: "Single-account mode - set ACCOUNTS to enable distribution" });
+      res.json({ enabled: false, note: "Single-account mode - set ACCOUNTS to enable distribution", api: apiStatus() });
       return;
     }
     res.json({
@@ -379,6 +380,7 @@ export function createAdminRouter(): Router {
         updated_at: a.updatedAt ? new Date(a.updatedAt).toISOString() : null,
         ...(a.detail ? { detail: a.detail } : {}),
       })),
+      api: apiStatus(),
     });
   });
 

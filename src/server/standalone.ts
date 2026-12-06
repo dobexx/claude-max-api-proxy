@@ -23,6 +23,7 @@ import {
   saveBindings,
 } from "../accounts/pool.js";
 import { startUsagePolling, stopUsagePolling } from "../accounts/usage.js";
+import { apiStartupLine, saveApiLedger } from "../api/accounts.js";
 
 /**
  * Minimal .env loader: only sets variables that are not already present in
@@ -167,6 +168,7 @@ async function main(): Promise<void> {
       );
       startUsagePolling();
     }
+    console.log(apiStartupLine());
     const swept = sweepStaleTempFiles();
     if (swept > 0) {
       console.log(`[Temp] Removed ${swept} stale temp file(s) of earlier proxy runs`);
@@ -190,6 +192,7 @@ async function main(): Promise<void> {
     console.log("\nShutting down...");
     stopUsagePolling();
     if (accountsEnabled()) saveBindings();
+    saveApiLedger();
     await stopServer();
     process.exit(0);
   };
