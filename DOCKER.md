@@ -209,6 +209,7 @@ Neben den Abos (CLI) kann der Proxy Anfragen direkt über die Anthropic Messages
 |---|---|---|
 | `API_ACCOUNTS` | – (aus) | z. B. `loupz,jungherz` – Hauptschalter |
 | `ANTHROPIC_KEY_<NAME>` | – | API-Key des Accounts (nie `ANTHROPIC_API_KEY` verwenden – den würde die CLI nutzen) |
+| `API_WORKSPACE_<NAME>` | – | `wrkspc_…` – nötig, wenn der Key für die ganze Organisation gilt (sonst lehnt die API jede Anfrage ab: „not scoped to a workspace“). Wird als Header `anthropic-workspace-id` gesendet. ID: Console → Settings → Workspaces, Spalte ID. Bei einem Key, der auf einen Workspace beschränkt ist, weglassen. |
 | `API_BUDGET_<NAME>` | `200` | Guthaben in USD je Zeitraum |
 | `API_PERIOD_<NAME>` | Kalendermonat | `2026-11-13..2026-12-16` (Gewährung..Verfall), danach monatlich fortgeschrieben |
 | `API_ROUTING` | `pace` | `pace`: API, solange der Verbrauch unter Budget × verstrichenem Anteil des Zeitraums liegt (früher verfallendes Guthaben zuerst). `api-first:<Prozent>`: API bis zu diesem Anteil des Budgets. `sub-first`: API nur, wenn kein Abo mehr Luft hat. In jedem Modus übernimmt die API, wenn alle Abos über der Schwelle sind. |
@@ -216,8 +217,8 @@ Neben den Abos (CLI) kann der Proxy Anfragen direkt über die Anthropic Messages
 | `API_MAX_TOKENS` | `32000` | max_tokens, wenn der Client keins schickt |
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com` | nur für Tests |
 
-- **Ausweichen:** Leeres Guthaben (402, 429 `enforced_spend_limit_reached`, 400 Spend-Limit) sperrt den Account bis zum Ende des Zeitraums; Rate-Limit, Überlastung oder abgelehnter Key pausieren ihn kurz. Kommt der Fehler vor der ersten Ausgabe, beantwortet der nächste Account oder das Abo die Anfrage.
+- **Ausweichen:** Leeres Guthaben (402, 429 `enforced_spend_limit_reached`, 400 Spend-Limit) sperrt den Account bis zum Ende des Zeitraums; Rate-Limit, Überlastung, abgelehnter Key oder fehlender Workspace pausieren ihn kurz (kurze Pausen enden auch mit einem Neustart, Guthaben-Sperren nicht). Kommt der Fehler vor der ersten Ausgabe, beantwortet der nächste Account oder das Abo die Anfrage. Lehnt die API eine Anfrage selbst ab (400/404, z. B. ein Tool-Schema), antwortet direkt das Abo – der Account bleibt nutzbar, das Log nennt den Grund.
 - **Chat-Bindung:** Ein Chat bleibt `ACCOUNT_STICKY_MINUTES` lang auf seiner Route (API-Account oder Abo), damit der Prompt-Cache greift.
-- **Denkblöcke:** OpenWebUI schickt Claudes Denkblöcke nicht zurück. Der Proxy hält sie 60 Minuten im Speicher (nur RAM) und setzt sie bei Tool-Schleifen und Folgefragen wieder ein.
+- **Denkblöcke:** OpenWebUI schickt Claudes Denkblöcke nicht zurück. Der Proxy hält sie 60 Minuten im Speicher (nur RAM) und setzt sie bei Tool-Schleifen und Folgefragen wieder ein. `THINKING_DISPLAY` gilt auch hier (`summarized`: Zusammenfassung als `reasoning`).
 - **Verbrauchsbuch:** `$ACCOUNTS_DIR/api-ledger.json` – Kosten und Token je Account und Tag, Sperren, Chat-Zuordnung (Hashes). Keine Inhalte, keine Keys.
 - **Status:** `GET /admin/accounts` enthält unter `api` Budget, Verbrauch, Soll (`pace_usd`), Zeitraum und Status je API-Account.

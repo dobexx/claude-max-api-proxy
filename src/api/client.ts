@@ -75,6 +75,8 @@ export async function* parseSse(source: AsyncIterable<Uint8Array | string>): Asy
 
 export interface MessagesCall {
   apiKey: string;
+  /** anthropic-workspace-id - required for keys scoped to the organization */
+  workspaceId?: string;
   body: MessagesRequestBody;
   betas?: string[];
   baseUrl?: string;
@@ -89,6 +91,7 @@ export async function* streamMessages(call: MessagesCall): AsyncGenerator<Stream
     "x-api-key": call.apiKey,
     "anthropic-version": ANTHROPIC_VERSION,
   };
+  if (call.workspaceId) headers["anthropic-workspace-id"] = call.workspaceId;
   if (call.betas && call.betas.length > 0) headers["anthropic-beta"] = [...new Set(call.betas)].join(",");
 
   let res: Response;

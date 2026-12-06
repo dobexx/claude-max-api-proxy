@@ -17,6 +17,7 @@ import {
   decideRoute,
   elapsedShare,
   getApiAccounts,
+  pauseAccount,
   recordCost,
   saveApiLedger,
   spentInPeriod,
@@ -74,7 +75,10 @@ describe("API account config", () => {
   it("names, keys, budgets; accounts without key are skipped; empty = off", () => {
     reset({ API_ACCOUNTS: "loupz,jungherz,nokey", API_BUDGET_JUNGHERZ: "150" });
     assert.deepEqual(getApiAccounts().map((a) => [a.name, a.budget]), [["loupz", 200], ["jungherz", 150]]);
-    reset({ API_ACCOUNTS: "" });
+    reset({ API_WORKSPACE_LOUPZ: "wrkspc_01Abc" });
+    assert.equal(acc("loupz").workspace, "wrkspc_01Abc");
+    assert.equal(acc("jungherz").workspace, undefined);
+    reset({ API_WORKSPACE_LOUPZ: undefined, API_ACCOUNTS: "" });
     assert.equal(getApiAccounts().length, 0);
     assert.equal(decideRoute("k").account, null);
     reset({ API_ACCOUNTS: "loupz,jungherz" });
@@ -170,6 +174,16 @@ describe("ledger and status", () => {
     assert.equal(decideRoute("chat-hash").reason, "sticky");
     now = Date.UTC(2026, 11, 17);
     assert.equal(spentInPeriod(acc("loupz")), 0);
+  });
+
+  it("short pauses end with a restart, credit blocks do not", () => {
+    pauseAccount(acc("loupz"), 60 * MIN, "key rejected");
+    blockForCredit(acc("jungherz"), "402");
+    saveApiLedger();
+    _resetApiAccountsForTests(() => now);
+    const s = apiStatus() as { accounts: Array<Record<string, any>> };
+    assert.equal(s.accounts.find((a) => a.name === "loupz")!.status, "ok");
+    assert.equal(s.accounts.find((a) => a.name === "jungherz")!.status, "blocked");
   });
 
   it("status per account", () => {

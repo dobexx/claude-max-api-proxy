@@ -9,6 +9,11 @@
  *       (tier spend cap, no retry-after, keeps failing)
  *   400 invalid_request_error when the org's own spend limit is reached
  *       (no code - recognized by its message)
+ *
+ * Workspace (docs 12/2026): a key scoped to the organization needs the
+ * anthropic-workspace-id header - without it 400 "not scoped to a
+ * workspace", an invalid ID 400, an unreachable workspace 404. That is an
+ * account setting, not a problem of the request: kind "auth".
  */
 
 import { errorBody, type CliErrorInfo } from "../server/errors.js";
@@ -38,6 +43,7 @@ export class ApiError extends Error {
 
 const TOO_LONG_RE = /prompt is too long|input is too long|context (?:window|length)/i;
 const SPEND_RE = /spend limit|credit balance|out of credits/i;
+const WORKSPACE_RE = /anthropic-workspace-id|not scoped to a workspace|workspace `[^`]*` not found/i;
 
 const TYPE_STATUS: Record<string, number> = {
   invalid_request_error: 400,
@@ -78,6 +84,9 @@ export function apiErrorInfo(status: number, raw: unknown, retryAfter?: string |
   if (status === 402 || type === "billing_error" || code === "enforced_spend_limit_reached" ||
       (status === 400 && SPEND_RE.test(apiMsg))) {
     return make("credit", 429, "insufficient_quota", "insufficient_quota");
+  }
+  if ((status === 400 || status === 404) && WORKSPACE_RE.test(apiMsg)) {
+    return make("auth", 401, "authentication_error", "invalid_api_key");
   }
   if (status === 401 || type === "authentication_error") return make("auth", 401, "authentication_error", "invalid_api_key");
   if (status === 403 || type === "permission_error") return make("auth", 403, "permission_error", "permission_denied");

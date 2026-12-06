@@ -38,9 +38,9 @@ process.stdin.on("end", () => {
 const DAY = 24 * 60 * 60 * 1000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-type Mode = "ok" | "tool" | "credit" | "rate";
+type Mode = "ok" | "tool" | "credit" | "rate" | "bad" | "ws";
 const modes: Record<string, Mode> = {};
-const seen: Array<{ key: string; body: any; beta: string }> = [];
+const seen: Array<{ key: string; body: any; beta: string; ws: string }> = [];
 
 const sse = (events: Array<Record<string, unknown>>) =>
   events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
@@ -82,11 +82,26 @@ before(async () => {
     req.on("data", (c) => (data += c));
     req.on("end", () => {
       const key = String(req.headers["x-api-key"] || "");
-      seen.push({ key, body: JSON.parse(data), beta: String(req.headers["anthropic-beta"] || "") });
+      seen.push({
+        key,
+        body: JSON.parse(data),
+        beta: String(req.headers["anthropic-beta"] || ""),
+        ws: String(req.headers["anthropic-workspace-id"] || ""),
+      });
       const mode = modes[key.replace("sk-test-", "")] ?? "ok";
       if (mode === "credit") {
         res.writeHead(400, { "content-type": "application/json" });
         res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }));
+        return;
+      }
+      if (mode === "ws") {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace." } }));
+        return;
+      }
+      if (mode === "bad") {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "tools.0.custom.input_schema: JSON schema is invalid" } }));
         return;
       }
       if (mode === "rate") {
@@ -117,6 +132,7 @@ before(async () => {
     API_ACCOUNTS: "loupz,jungherz",
     ANTHROPIC_KEY_LOUPZ: "sk-test-loupz",
     ANTHROPIC_KEY_JUNGHERZ: "sk-test-jungherz",
+    API_WORKSPACE_JUNGHERZ: "wrkspc_TestJungherz",
     // loupz expires first -> preferred while below pace
     API_PERIOD_LOUPZ: `${day(now - 20 * DAY)}..${day(now + 10 * DAY)}`,
     API_PERIOD_JUNGHERZ: `${day(now - 5 * DAY)}..${day(now + 25 * DAY)}`,
@@ -217,6 +233,27 @@ describe("API accounts in the proxy", { timeout: 30_000 }, () => {
     assert.equal(r.status, 200);
     assert.equal(content(r), "SUBSCRIPTION");
     assert.equal(seen.length, 2);
+  });
+
+  it("request the API rejects (400): the subscription answers, the account stays usable", async () => {
+    modes.loupz = "bad";
+    const r = await chat({ stream: true, messages: [{ role: "user", content: "Hallo 6" }] });
+    assert.equal(r.status, 200);
+    assert.equal(content(r), "SUBSCRIPTION");
+    assert.deepEqual(seen.map((s) => s.key), ["sk-test-loupz"]);
+    const s = apiStatus() as { accounts: Array<Record<string, any>> };
+    assert.equal(s.accounts.find((a) => a.name === "loupz")!.status, "ok");
+  });
+
+  it("key scoped to the organization without workspace: account paused, next account answers with its workspace", async () => {
+    modes.loupz = "ws";
+    const r = await chat({ stream: true, messages: [{ role: "user", content: "Hallo 7" }] });
+    assert.equal(r.status, 200);
+    assert.equal(content(r), "API=jungherz");
+    assert.deepEqual(seen.map((s) => [s.key, s.ws]), [["sk-test-loupz", ""], ["sk-test-jungherz", "wrkspc_TestJungherz"]]);
+    const s = apiStatus() as { accounts: Array<Record<string, any>> };
+    assert.equal(s.accounts.find((a) => a.name === "loupz")!.status, "blocked");
+    assert.equal(s.accounts.find((a) => a.name === "jungherz")!.workspace, "wrkspc_TestJungherz");
   });
 
   it("sub-first: the API is not called while subscriptions have headroom", async () => {

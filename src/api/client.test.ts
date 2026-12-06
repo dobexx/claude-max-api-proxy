@@ -181,6 +181,16 @@ describe("error mapping", () => {
     assert.equal(long.body.error.code, "context_length_exceeded");
     assert.equal(apiErrorInfo(500, null).kind, "server");
   });
+
+  it("workspace problems of a key scoped to the organization: auth (account setting, not the request)", () => {
+    const missing =
+      "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.";
+    assert.equal(apiErrorInfo(400, { error: { type: "invalid_request_error", message: missing } }).kind, "auth");
+    assert.equal(apiErrorInfo(400, { error: { type: "invalid_request_error", message: "anthropic-workspace-id header must be a valid workspace ID." } }).kind, "auth");
+    assert.equal(apiErrorInfo(404, { error: { type: "not_found_error", message: "Workspace `5f0c2a9e-1111-2222-3333-444455556666` not found." } }).kind, "auth");
+    assert.equal(apiErrorInfo(404, { error: { type: "not_found_error", message: "model: claude-unknown" } }).kind, "not_found");
+    assert.equal(apiErrorInfo(400, { error: { type: "invalid_request_error", message: "messages.0.content: empty" } }).kind, "invalid_request");
+  });
 });
 
 describe("client against the simulated API", { timeout: 20_000 }, () => {
@@ -199,10 +209,15 @@ describe("client against the simulated API", { timeout: 20_000 }, () => {
     answerStream(TOOL_STREAM);
     let out = "";
     const writer = new SseChunkWriter((s) => (out += s), "r3", built.model.id);
-    const t = await runMessages({ apiKey: "sk-test-key", body: built.body, betas: built.betas, baseUrl: base }, writer, built.toolNames);
+    const t = await runMessages(
+      { apiKey: "sk-test-key", workspaceId: "wrkspc_TEST", body: built.body, betas: built.betas, baseUrl: base },
+      writer,
+      built.toolNames
+    );
 
     const call = seen[seen.length - 1];
     assert.equal(call.headers["x-api-key"], "sk-test-key");
+    assert.equal(call.headers["anthropic-workspace-id"], "wrkspc_TEST");
     assert.equal(call.headers["anthropic-version"], ANTHROPIC_VERSION);
     assert.equal(call.headers["anthropic-beta"], built.betas.join(","));
     assert.equal(call.headers.authorization, undefined);

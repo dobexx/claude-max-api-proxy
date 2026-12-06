@@ -4,6 +4,10 @@
  *
  *   API_ACCOUNTS=loupz,jungherz        main switch - empty = off (default)
  *   ANTHROPIC_KEY_<NAME>               API key of the account
+ *   API_WORKSPACE_<NAME>=wrkspc_...    workspace for a key scoped to the
+ *                                      organization (sent as
+ *                                      anthropic-workspace-id); not needed
+ *                                      for a key scoped to one workspace
  *   API_BUDGET_<NAME>                  USD per period (default 200)
  *   API_PERIOD_<NAME>=2026-11-13..2026-12-16
  *                                      grant date .. expiry date; rolled
@@ -33,6 +37,8 @@ import type { CallCost } from "./pricing.js";
 export interface ApiAccount {
   name: string;
   key: string;
+  /** anthropic-workspace-id (API_WORKSPACE_<NAME>) */
+  workspace?: string;
   budget: number;
   /** Configured period (before rolling forward) */
   periodStart: number;
@@ -55,6 +61,8 @@ interface DayEntry {
 interface Block {
   until: number;
   reason: string;
+  /** Short pause (rate limit, overload, key or workspace problem) - not restored after a restart */
+  transient?: boolean;
 }
 
 interface RouteBinding {
@@ -87,6 +95,9 @@ export const thinkingStore = new ThinkingStore();
 // ─── Config ─────────────────────────────────────────────────────────
 
 const envKey = (prefix: string, name: string) => `${prefix}${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+
+/** Name of the workspace variable of an account (for hints in the log) */
+export const workspaceEnvName = (name: string) => envKey("API_WORKSPACE_", name);
 
 function parseDay(s: string): number | null {
   const m = s.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -136,7 +147,11 @@ function parseAccounts(): ApiAccount[] {
         console.error(`[API] ${part}: invalid ${envKey("API_PERIOD_", part)} "${periodRaw}" (expected YYYY-MM-DD..YYYY-MM-DD) - using calendar months`);
       }
     }
-    out.push({ name: part, key, budget, periodStart, periodEnd, explicitPeriod });
+    const workspace = (process.env[workspaceEnvName(part)] ?? "").trim();
+    if (workspace && !/^wrkspc_[A-Za-z0-9]+$/.test(workspace)) {
+      console.error(`[API] ${part}: ${workspaceEnvName(part)} does not look like a workspace ID (wrkspc_...) - sent anyway`);
+    }
+    out.push({ name: part, key, ...(workspace ? { workspace } : {}), budget, periodStart, periodEnd, explicitPeriod });
   }
   return out;
 }
@@ -194,7 +209,11 @@ function getLedger(): LedgerFile {
     const data = JSON.parse(readFileSync(ledgerFile(), "utf8")) as Partial<LedgerFile>;
     if (data && typeof data === "object") {
       ledger.days = data.days && typeof data.days === "object" ? data.days : {};
-      ledger.blocks = data.blocks && typeof data.blocks === "object" ? data.blocks : {};
+      // Short pauses end with a restart (a corrected setting applies at once); credit blocks stay
+      ledger.blocks =
+        data.blocks && typeof data.blocks === "object"
+          ? Object.fromEntries(Object.entries(data.blocks).filter(([, b]) => b && typeof b === "object" && !b.transient))
+          : {};
       ledger.bindings = data.bindings && typeof data.bindings === "object" ? data.bindings : {};
     }
   } catch {
@@ -249,7 +268,7 @@ export function pauseAccount(a: ApiAccount, ms: number, reason: string, now = cl
   const l = getLedger();
   const until = now + ms;
   if ((l.blocks[a.name]?.until ?? 0) >= until) return;
-  l.blocks[a.name] = { until, reason };
+  l.blocks[a.name] = { until, reason, transient: true };
   console.error(`[API] ${a.name}: paused for ${Math.round(ms / 1000)} s (${reason})`);
   scheduleSave();
 }
@@ -293,7 +312,7 @@ export function subscriptionHasHeadroom(): boolean {
 }
 
 /** Some subscription account is usable at all */
-function subscriptionUsable(): boolean {
+export function subscriptionUsable(): boolean {
   if (!accountsEnabled()) return singleLoggedIn();
   return getAccounts().some((a) => a.status === "ok" && hasCredentials(a));
 }
@@ -365,6 +384,7 @@ export function apiStatus(now = clock()): Record<string, unknown> {
         .reduce((n, [, e]) => n + e.calls, 0);
       return {
         name: a.name,
+        ...(a.workspace ? { workspace: a.workspace } : {}),
         budget_usd: a.budget,
         spent_usd: round(spent),
         remaining_usd: round(Math.max(0, a.budget - spent)),
