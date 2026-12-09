@@ -30,6 +30,29 @@ import {
   utilizationSummary,
   type AccountState,
 } from "./pool.js";
+import type { CliUsage } from "../adapter/cli-to-openai.js";
+
+/**
+ * One log line per model call with the prompt size the client will see as
+ * prompt_tokens (uncached + cache read + cache write). Numbers and the
+ * chat hash prefix only - no content. Helps to check client-side context
+ * compaction against what the proxy actually reports.
+ */
+export function formatPromptSize(chatKey: string | undefined, account: string | undefined, u?: CliUsage | null): string | undefined {
+  if (!u) return undefined;
+  const n = (v?: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  const fresh = n(u.input_tokens);
+  const read = n(u.cache_read_input_tokens);
+  const write = n(u.cache_creation_input_tokens);
+  const who = chatKey ? `chat ${chatKey.slice(0, 8)}` : "request";
+  const on = account ? ` on ${account}` : "";
+  return `[Usage] ${who}${on}: prompt ${fresh + read + write} (cache read ${read}, cache write ${write}, uncached ${fresh})`;
+}
+
+function logPromptSize(chatKey: string | undefined, account: string | undefined, u?: CliUsage | null): void {
+  const line = formatPromptSize(chatKey, account, u);
+  if (line) console.log(line);
+}
 
 const FORWARDED_EVENTS = [
   "message",
@@ -131,6 +154,9 @@ export class RoutedSubprocess extends EventEmitter {
       }
       if (blocked && this.failoverTo("limit reached")) return true;
       return false;
+    }
+    if (msg?.type === "stream_event" && msg.event?.type === "message_start") {
+      logPromptSize(this.chatKey, a?.name, (msg.event as { message?: { usage?: CliUsage } }).message?.usage);
     }
     if (!this.committed && msg?.type === "stream_event" && msg.event?.type === "message_start") {
       this.commit();
