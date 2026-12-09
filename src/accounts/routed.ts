@@ -104,9 +104,10 @@ export class RoutedSubprocess extends EventEmitter {
     this.options = options;
     const pick = pickAccount(this.chatKey, this.tried);
     if (!pick) {
-      throw new NoAccountAvailableError(
-        `No Claude account available (${utilizationSummary() || "none configured"})`
-      );
+      // Account names and numbers go to the log only - the error message may
+      // reach the client
+      console.error(`[Accounts] No Claude account available (${utilizationSummary() || "none configured"})`);
+      throw new NoAccountAvailableError("No Claude account available");
     }
     this.account = pick.account;
     this.pickReason = pick.reason;

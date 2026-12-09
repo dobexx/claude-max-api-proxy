@@ -17,6 +17,14 @@
  */
 
 import { errorBody, type CliErrorInfo } from "../server/errors.js";
+import {
+  INTERNAL_ERROR_MESSAGE,
+  LIMIT_MESSAGE,
+  MODEL_UNAVAILABLE_MESSAGE,
+  OVERLOADED_MESSAGE,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  rejectedMessage,
+} from "../server/messages.js";
 
 export type ApiErrorKind =
   | "credit"
@@ -36,7 +44,7 @@ export interface ApiErrorInfo extends CliErrorInfo {
 
 export class ApiError extends Error {
   constructor(readonly info: ApiErrorInfo) {
-    super(info.body.error.message);
+    super(info.detail ?? info.body.error.message);
     this.name = "ApiError";
   }
 }
@@ -62,6 +70,26 @@ export function statusForErrorType(type: string): number {
   return TYPE_STATUS[type] ?? 500;
 }
 
+function clientMessage(kind: ApiErrorKind, status: number): string {
+  switch (kind) {
+    case "credit":
+    case "rate_limit":
+      return LIMIT_MESSAGE;
+    case "auth":
+      return SERVICE_UNAVAILABLE_MESSAGE;
+    case "overloaded":
+      return OVERLOADED_MESSAGE;
+    case "too_long":
+      return "Prompt is too long";
+    case "not_found":
+      return MODEL_UNAVAILABLE_MESSAGE;
+    case "invalid_request":
+      return rejectedMessage(status);
+    default:
+      return INTERNAL_ERROR_MESSAGE;
+  }
+}
+
 interface ApiErrorBody {
   error?: { type?: string; message?: string; details?: { error_code?: string } };
 }
@@ -70,14 +98,17 @@ export function apiErrorInfo(status: number, raw: unknown, retryAfter?: string |
   const err = (raw as ApiErrorBody | null)?.error ?? {};
   const type = err.type || "";
   const apiMsg = (err.message || "").trim() || `HTTP ${status}`;
-  const msg = `Anthropic API: ${apiMsg}`;
+  // Full upstream message for the log (penalize, logCliError); the client
+  // only gets a neutral text per kind - no key, workspace or org details
+  const detail = `Anthropic API: ${apiMsg}`;
   const code = err.details?.error_code;
   const ra = Number(retryAfter);
   const retryAfterSec = Number.isFinite(ra) && ra > 0 ? ra : undefined;
   const make = (kind: ApiErrorKind, s: number, t: string, c: string | null): ApiErrorInfo => ({
     kind,
     status: s,
-    body: errorBody(msg, t, c),
+    body: errorBody(clientMessage(kind, s), t, c),
+    detail,
     ...(retryAfterSec ? { retryAfterSec } : {}),
   });
 

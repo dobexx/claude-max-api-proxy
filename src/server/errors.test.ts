@@ -139,15 +139,17 @@ describe("CLI errors as real errors", { timeout: 30_000 }, () => {
     assert.equal(events.some((e) => e.choices?.[0]?.delta?.content), false);
   });
 
-  it("expired login -> error with relogin guidance (401 / SSE error)", async () => {
+  it("expired login -> neutral 503 'unavailable', no login or admin hints (also SSE)", async () => {
     _resetAccountsForTests();
     const r1 = await post("AUTH bitte", false);
-    assert.equal(r1.status, 401);
-    assert.match(((await r1.json()) as any).error.message, /relogin/);
+    assert.equal(r1.status, 503);
+    const msg = ((await r1.json()) as any).error.message;
+    assert.match(msg, /nicht verfügbar/);
+    assert.doesNotMatch(msg, /relogin|login|anmeld|admin/i);
     _resetAccountsForTests();
     const { events, done } = await sse(await post("AUTH bitte", true));
     assert.equal(done, true);
-    assert.equal(events.at(-1).error.code, "auth_expired");
+    assert.equal(events.at(-1).error.code, "service_unavailable");
   });
 
   it("an error after partial output keeps the text (no error swap mid-answer)", async () => {

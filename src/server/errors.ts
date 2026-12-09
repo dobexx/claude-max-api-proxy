@@ -15,7 +15,16 @@
  */
 
 import type { Response } from "express";
-import { AUTH_EXPIRED_MESSAGE, UPSTREAM_BLOCKED_MESSAGE } from "./messages.js";
+import {
+  AUTH_EXPIRED_MESSAGE,
+  UPSTREAM_BLOCKED_MESSAGE,
+  LIMIT_MESSAGE,
+  OVERLOADED_MESSAGE,
+  MODEL_UNAVAILABLE_MESSAGE,
+  INTERNAL_ERROR_MESSAGE,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  rejectedMessage,
+} from "./messages.js";
 import { isLimitText } from "../accounts/pool.js";
 import { isUpstreamBlock } from "../subprocess/manager.js";
 
@@ -25,7 +34,10 @@ export interface OpenAIErrorBody {
 
 export interface CliErrorInfo {
   status: number;
+  /** Sent to the client - neutral text only (see messages.ts) */
   body: OpenAIErrorBody;
+  /** Original CLI / upstream message - server log only, never sent */
+  detail?: string;
 }
 
 interface CliErrorResult {
@@ -50,11 +62,25 @@ export const UPSTREAM_ERROR: CliErrorInfo = {
   body: errorBody(UPSTREAM_BLOCKED_MESSAGE, "api_error", "upstream_blocked"),
 };
 
-/** Expired / missing login: relogin guidance as the error message */
+/**
+ * Expired / missing login. The client only sees "temporarily unavailable"
+ * (503) - login state and relogin steps are for the admin (log,
+ * /admin/accounts), not for chat users.
+ */
 export const AUTH_ERROR: CliErrorInfo = {
-  status: 401,
-  body: errorBody(AUTH_EXPIRED_MESSAGE, "authentication_error", "auth_expired"),
+  status: 503,
+  body: errorBody(AUTH_EXPIRED_MESSAGE, "api_error", "service_unavailable"),
+  detail: "Claude login expired or missing - relogin or set a long-lived token",
 };
+
+/** Neutral 500 for unexpected failures; the original message goes to the log */
+export function internalError(detail: string, status = 500): CliErrorInfo {
+  return {
+    status,
+    body: errorBody(status === 503 ? SERVICE_UNAVAILABLE_MESSAGE : INTERNAL_ERROR_MESSAGE, status === 503 ? "api_error" : "server_error", status === 503 ? "service_unavailable" : null),
+    detail,
+  };
+}
 
 /**
  * Map a failed CLI result to an HTTP status and an OpenAI error body.
@@ -66,32 +92,37 @@ export function cliErrorInfo(result: CliErrorResult | null | undefined): CliErro
     (result.result || "").trim() || `Claude CLI reported an error (${result.subtype || "unknown"})`;
   const api = typeof result.api_error_status === "number" ? result.api_error_status : null;
 
+  // The client gets a neutral text per category; the CLI's own message
+  // (may name accounts, orgs or limits) goes to the log only (detail).
+  const detail = message;
   // Outage page from Anthropic/Cloudflare: transient, the login is fine
   if (isUpstreamBlock(message)) {
-    return {
-      status: 503,
-      body: errorBody(`${UPSTREAM_BLOCKED_MESSAGE} (CLI: ${message.slice(0, 160)})`, "api_error", "upstream_blocked"),
-    };
+    return { status: 503, body: errorBody(UPSTREAM_BLOCKED_MESSAGE, "api_error", "upstream_blocked"), detail };
   }
   if (TOO_LONG_RE.test(message)) {
-    return { status: 400, body: errorBody(message, "invalid_request_error", "context_length_exceeded") };
+    // Fixed wording: clients (context compaction) match "prompt is too long"
+    return {
+      status: 400,
+      body: errorBody("Prompt is too long", "invalid_request_error", "context_length_exceeded"),
+      detail,
+    };
   }
   if (api === 429 || isLimitText(message)) {
-    return { status: 429, body: errorBody(message, "rate_limit_error", "rate_limit_exceeded") };
+    return { status: 429, body: errorBody(LIMIT_MESSAGE, "rate_limit_error", "rate_limit_exceeded"), detail };
   }
   if (api === 529 || OVERLOADED_RE.test(message)) {
-    return { status: 503, body: errorBody(message, "overloaded_error", "overloaded") };
+    return { status: 503, body: errorBody(OVERLOADED_MESSAGE, "overloaded_error", "overloaded"), detail };
   }
   if (api === 404 || MODEL_RE.test(message)) {
-    return { status: 404, body: errorBody(message, "invalid_request_error", "model_not_found") };
+    return { status: 404, body: errorBody(MODEL_UNAVAILABLE_MESSAGE, "invalid_request_error", "model_not_found"), detail };
   }
   if (api !== null && api >= 400 && api < 500) {
-    return { status: api, body: errorBody(message, "invalid_request_error", null) };
+    return { status: api, body: errorBody(rejectedMessage(api), "invalid_request_error", null), detail };
   }
   if (api !== null && api >= 500) {
-    return { status: 502, body: errorBody(message, "api_error", null) };
+    return { status: 502, body: errorBody(INTERNAL_ERROR_MESSAGE, "api_error", null), detail };
   }
-  return { status: 500, body: errorBody(message, "server_error", null) };
+  return internalError(detail);
 }
 
 /** Streaming form: one SSE error event plus the terminating [DONE] */
@@ -99,9 +130,9 @@ export function sseError(info: CliErrorInfo): string {
   return `data: ${JSON.stringify(info.body)}\n\ndata: [DONE]\n\n`;
 }
 
-/** One log line per error answer (the CLI's own message, shortened) */
+/** One log line per error answer (the original message if known, shortened) */
 export function logCliError(where: string, info: CliErrorInfo): void {
-  const msg = info.body.error.message.replace(/\s+/g, " ").slice(0, 200);
+  const msg = (info.detail ?? info.body.error.message).replace(/\s+/g, " ").slice(0, 200);
   console.error(`[${where}] Error ${info.status} (${info.body.error.code ?? info.body.error.type}): ${msg}`);
 }
 

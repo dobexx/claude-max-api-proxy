@@ -217,8 +217,8 @@ describe("outage block (Cloudflare 403) instead of 'login invalid'", { timeout: 
     const r1 = await ask("Chat vier");
     assert.equal(r1.status, 503);
     assert.equal(r1.code, "upstream_blocked");
-    assert.match(r1.text, /Stoerung bei Anthropic/);
-    assert.doesNotMatch(r1.text, /relogin/i);
+    assert.match(r1.text, /gestört/);
+    assert.doesNotMatch(r1.text, /relogin|loupz|jungherz|CLI:/i);
     assert.equal(getAccount("loupz")!.status, "blocked");
     assert.equal(getAccount("jungherz")!.status, "blocked");
     // next request while both pause: still tried (best effort), still the outage hint

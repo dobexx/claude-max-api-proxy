@@ -44,7 +44,7 @@ import type {
   OpenAIToolDefinition,
 } from "../types/openai.js";
 import type { ClaudeCliMessage, ClaudeCliResult } from "../types/claude-cli.js";
-import { AUTH_ERROR, UPSTREAM_ERROR, cliErrorInfo, errorBody, logCliError, sseError, type CliErrorInfo } from "./errors.js";
+import { AUTH_ERROR, UPSTREAM_ERROR, cliErrorInfo, errorBody, internalError, logCliError, sseError, type CliErrorInfo } from "./errors.js";
 
 export type ToolMode = "mcp" | "prompt";
 
@@ -438,7 +438,7 @@ class ToolRun {
 
       this.subprocess.on("message", (msg: ClaudeCliMessage) => this.onMessage(msg));
       this.subprocess.on("result", (result: ClaudeCliResult) => this.onResult(result));
-      this.subprocess.on("error", (err: Error) => this.terminate(err.message));
+      this.subprocess.on("error", (err: Error) => this.terminate(err.message, internalError(err.message)));
       this.subprocess.on("close", (code: number | null) => this.onClose(code));
 
       const { cliInput } = this.opts;
@@ -456,7 +456,9 @@ class ToolRun {
       });
       delete cliInput.images; // don't hold base64 for the run's lifetime
     } catch (err) {
-      this.terminate(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      const status = err instanceof Error && err.name === "NoAccountAvailableError" ? 503 : 500;
+      this.terminate(message, internalError(message, status));
     }
     return sink.done;
   }
@@ -675,7 +677,11 @@ class ToolRun {
 
   // ─── Teardown ──────────────────────────────────────────────────
 
-  terminate(reason: string): void {
+  /**
+   * End the run. `reason` is logged; the client gets `clientError` if given
+   * (neutral text for raw CLI / account errors), otherwise `reason`.
+   */
+  terminate(reason: string, clientError?: CliErrorInfo): void {
     if (this.state === "done") {
       this.cleanup();
       return;
@@ -683,7 +689,10 @@ class ToolRun {
     console.error(`[ToolRun ${this.runId}] ${reason}`);
     this.state = "done";
     const sink = this.sink;
-    if (sink && !sink.finished) sink.fail(reason);
+    if (sink && !sink.finished) {
+      if (clientError) sink.error(clientError);
+      else sink.fail(reason);
+    }
     if (this.sessionKey) clearSession(this.sessionKey);
     this.subprocess.kill();
     this.cleanup();

@@ -1,29 +1,32 @@
 /**
  * User-facing messages shared by the request handlers.
+ *
+ * Everything here ends up in chat clients (OpenWebUI shows it in the chat).
+ * The texts are deliberately neutral: no account names, organizations, login
+ * state, admin paths or raw upstream/CLI messages. The details go to the
+ * server log (logCliError) and /admin/accounts only.
  */
 
-/**
- * Guidance when the Claude CLI's OAuth session has expired.
- * Returned as a normal assistant message instead of a raw 500 so the user
- * sees actionable steps directly in their chat client.
- */
-export const AUTH_EXPIRED_MESSAGE = [
-  "Die Claude-Anmeldung auf dem Server ist abgelaufen – Anfragen sind derzeit nicht moeglich.",
-  "",
-  "Neuanmeldung direkt ueber die Admin-API (kein Server-Zugriff noetig):",
-  "1. `POST /admin/relogin/start` (mit Admin-Key) – die Antwort enthaelt eine Login-URL.",
-  "2. URL im Browser oeffnen und die Anmeldung bestaetigen.",
-  "3. Den angezeigten Code per `POST /admin/relogin/complete` zurueckschicken.",
-  "4. Danach funktioniert dieser Chat sofort wieder – die neuen Tokens liegen persistent im Volume.",
-  "",
-  "Details: siehe DOCKER.md, Abschnitt 'Re-Login ohne Container-Zugriff'.",
-].join("\n");
+/** Generic "try again later" - also used for an expired or missing login */
+export const SERVICE_UNAVAILABLE_MESSAGE =
+  "Der KI-Dienst ist vorübergehend nicht verfügbar. Bitte in ein paar Minuten erneut versuchen.";
 
-/**
- * Anthropic/Cloudflare rejected the request (outage at Anthropic). The login
- * is fine - no relogin needed, a retry in a minute or two usually works.
- */
+/** Login expired / missing: the client only learns that the service is unavailable */
+export const AUTH_EXPIRED_MESSAGE = SERVICE_UNAVAILABLE_MESSAGE;
+
+/** Outage at the provider (Cloudflare block) - transient */
 export const UPSTREAM_BLOCKED_MESSAGE =
-  "Anthropic hat die Anfrage abgewiesen (Cloudflare-Sperre, HTTP 403) - vermutlich eine Stoerung " +
-  "bei Anthropic, die Anmeldung ist in Ordnung. Bitte in ein, zwei Minuten erneut versuchen. " +
-  "Status: https://status.claude.com";
+  "Der KI-Dienst ist gerade gestört. Bitte in ein, zwei Minuten erneut versuchen.";
+
+export const LIMIT_MESSAGE = "Das Nutzungslimit ist gerade erreicht. Bitte später erneut versuchen.";
+
+export const OVERLOADED_MESSAGE = "Das Modell ist gerade überlastet. Bitte gleich erneut versuchen.";
+
+export const MODEL_UNAVAILABLE_MESSAGE = "Das gewählte Modell ist nicht verfügbar.";
+
+export const INTERNAL_ERROR_MESSAGE =
+  "Bei der Verarbeitung ist ein Fehler aufgetreten. Bitte erneut versuchen.";
+
+export function rejectedMessage(status: number): string {
+  return `Die Anfrage wurde abgelehnt (HTTP ${status}).`;
+}

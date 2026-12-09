@@ -21,7 +21,7 @@ import {
 import { getSession, setSession, clearSession } from "../subprocess/session-store.js";
 import type { OpenAIChatRequest, OpenAIToolCall } from "../types/openai.js";
 import type { ClaudeCliAssistant, ClaudeCliResult, ClaudeCliStreamEvent } from "../types/claude-cli.js";
-import { AUTH_ERROR, UPSTREAM_ERROR, cliErrorInfo, errorBody, logCliError, sendError, sseError } from "./errors.js";
+import { AUTH_ERROR, UPSTREAM_ERROR, cliErrorInfo, errorBody, internalError, logCliError, sendError, sseError } from "./errors.js";
 import {
   getToolMode,
   continueToolRun,
@@ -204,15 +204,7 @@ export async function handleChatCompletions(
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("[handleChatCompletions] Error:", message);
 
-    if (!res.headersSent) {
-      res.status(500).json({
-        error: {
-          message,
-          type: "server_error",
-          code: null,
-        },
-      });
-    }
+    if (!res.headersSent) res.status(500).json(internalError(message).body);
   }
 }
 
@@ -551,7 +543,7 @@ async function handleStreamingResponse(
         resolve();
         return;
       }
-      sendError(res, { status: 500, body: errorBody(error.message, "server_error", null) }, true);
+      sendError(res, internalError(error.message), true);
       resolve();
     });
 
@@ -592,7 +584,7 @@ async function handleStreamingResponse(
       console.error("[Streaming] Subprocess start error:", err);
       const message = err instanceof Error ? err.message : String(err);
       const status = err instanceof Error && err.name === "NoAccountAvailableError" ? 503 : 500;
-      sendError(res, { status, body: errorBody(message, "server_error", null) }, true);
+      sendError(res, internalError(message, status), true);
       resolve();
     });
   });
@@ -651,7 +643,7 @@ async function handleNonStreamingResponse(
         resolve();
         return;
       }
-      sendError(res, { status: 500, body: errorBody(error.message, "server_error", null) }, false);
+      sendError(res, internalError(error.message), false);
       resolve();
     });
 
@@ -748,7 +740,8 @@ async function handleNonStreamingResponse(
       })
       .catch((error) => {
         const status = error instanceof Error && error.name === "NoAccountAvailableError" ? 503 : 500;
-        sendError(res, { status, body: errorBody(error.message, "server_error", null) }, false);
+        console.error("[NonStreaming] Subprocess start error:", error instanceof Error ? error.message : error);
+        sendError(res, internalError(error instanceof Error ? error.message : String(error), status), false);
         resolve();
       });
   });

@@ -12,7 +12,7 @@
 
 import type { Request, Response } from "express";
 import { affinityKey } from "../accounts/pool.js";
-import { errorBody, logCliError, sendError } from "../server/errors.js";
+import { internalError, logCliError, sendError } from "../server/errors.js";
 import type { OpenAIChatRequest } from "../types/openai.js";
 import {
   apiAccountsEnabled,
@@ -44,7 +44,7 @@ const FALLBACK_KINDS = new Set<ApiErrorInfo["kind"]>(["credit", "rate_limit", "o
 const SUBSCRIPTION_KINDS = new Set<ApiErrorInfo["kind"]>(["invalid_request", "not_found"]);
 
 function penalize(a: ApiAccount, info: ApiErrorInfo): void {
-  const msg = info.body.error.message.slice(0, 160);
+  const msg = (info.detail ?? info.body.error.message).slice(0, 160);
   switch (info.kind) {
     case "credit":
       blockForCredit(a, msg);
@@ -161,12 +161,12 @@ export async function tryApiRoute(
       if (err instanceof ApiError) {
         penalize(account, err.info);
         if (!started && FALLBACK_KINDS.has(err.info.kind)) {
-          console.error(`[API] ${account.name}: ${err.info.kind} (${err.info.body.error.message.slice(0, 120)}) - trying the next route`);
+          console.error(`[API] ${account.name}: ${err.info.kind} (${err.message.slice(0, 120)}) - trying the next route`);
           tried.add(account.name);
           continue;
         }
         if (!started && SUBSCRIPTION_KINDS.has(err.info.kind) && subscriptionUsable()) {
-          console.error(`[API] ${account.name}: ${err.info.kind} (${err.info.body.error.message.slice(0, 200)}) - answering via subscription`);
+          console.error(`[API] ${account.name}: ${err.info.kind} (${err.message.slice(0, 200)}) - answering via subscription`);
           bindRoute(key, null);
           return false;
         }
@@ -175,7 +175,7 @@ export async function tryApiRoute(
         return true;
       }
       const message = err instanceof Error ? err.message : String(err);
-      const info = { status: 500, body: errorBody(`API request failed: ${message}`, "server_error", null) };
+      const info = internalError(`API request failed: ${message}`);
       logCliError("API", info);
       sendError(res, info, stream);
       return true;
