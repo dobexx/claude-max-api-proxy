@@ -37,6 +37,7 @@ import {
  */
 function hasClaudeCredentials(): boolean {
   if (accountsEnabled()) return hasAnyCredentials();
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) return true; // long-lived token (claude setup-token)
   const dir = defaultClaudeConfigDir();
   if (!dir) return false;
   try {

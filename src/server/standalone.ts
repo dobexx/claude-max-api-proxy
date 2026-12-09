@@ -18,6 +18,7 @@ import {
   accountsEnabled,
   getAccounts,
   hasCredentials as accountLoggedIn,
+  authMethod as accountAuthMethod,
   switchThreshold,
   stickyMs,
   saveBindings,
@@ -112,7 +113,8 @@ async function main(): Promise<void> {
   console.log("Checking authentication...");
   if (accountsEnabled()) {
     for (const a of getAccounts()) {
-      console.log(`  Account ${a.name}: ${accountLoggedIn(a) ? "logged in" : "NOT LOGGED IN"} (${a.configDir})`);
+      const how = accountAuthMethod(a) === "token" ? "long-lived token" : "logged in";
+      console.log(`  Account ${a.name}: ${accountLoggedIn(a) ? how : "NOT LOGGED IN"} (${a.configDir})`);
     }
     if (getAccounts().some((a) => !accountLoggedIn(a))) {
       console.log("  Log in missing accounts: POST /admin/relogin/start?account=<name>");
@@ -123,6 +125,7 @@ async function main(): Promise<void> {
   let hasCredentials = false;
   try {
     hasCredentials =
+      !!process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim() ||
       configDir !== "" &&
       existsSync(configDir) &&
       readdirSync(configDir).some((f) => f.endsWith(".json"));

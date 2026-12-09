@@ -38,6 +38,7 @@ import {
   sweepStaleTempFiles,
 } from "./temp-files.js";
 import os from "os";
+import { accountForConfigDir, oauthToken } from "../accounts/pool.js";
 
 export interface SubprocessOptions {
   model: ClaudeModel;
@@ -449,7 +450,12 @@ export function isClaudeMemoryEnabled(): boolean {
 
 /** Env vars holding the proxy's own secrets - never handed to the CLI */
 function isProxySecret(name: string): boolean {
-  return name === "PROXY_API_KEY" || name === "PROXY_ADMIN_KEY" || name.startsWith("ANTHROPIC_KEY_");
+  return (
+    name === "PROXY_API_KEY" ||
+    name === "PROXY_ADMIN_KEY" ||
+    name.startsWith("ANTHROPIC_KEY_") ||
+    name.startsWith("CLAUDE_OAUTH_TOKEN_")
+  );
 }
 
 /**
@@ -463,6 +469,15 @@ export function buildCliEnv(configDir?: string): NodeJS.ProcessEnv {
   );
   if (configDir) {
     env.CLAUDE_CONFIG_DIR = configDir;
+  }
+  // Multi-account: each account gets only its own long-lived token (if any).
+  // A global CLAUDE_CODE_OAUTH_TOKEN would outrank every account's login and
+  // silently put all of them on one subscription - so it is dropped there.
+  const account = accountForConfigDir(configDir);
+  if (account) {
+    const token = oauthToken(account);
+    if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    else delete env.CLAUDE_CODE_OAUTH_TOKEN;
   }
   if (!isExternalMcpAllowed()) {
     env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";

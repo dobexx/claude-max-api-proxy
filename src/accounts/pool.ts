@@ -154,8 +154,35 @@ export function defaultAccount(): AccountState | undefined {
   return getAccounts()[0];
 }
 
+/**
+ * Env var holding the long-lived OAuth token of an account
+ * (from `claude setup-token`, valid for one year): CLAUDE_OAUTH_TOKEN_<NAME>.
+ */
+export function oauthTokenEnvName(name: string): string {
+  return `CLAUDE_OAUTH_TOKEN_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+/** Long-lived OAuth token of the account, if configured */
+export function oauthToken(a: AccountState): string | undefined {
+  const v = process.env[oauthTokenEnvName(a.name)]?.trim();
+  return v ? v : undefined;
+}
+
+/** Account that owns a CLI config dir (multi-account mode only) */
+export function accountForConfigDir(dir?: string): AccountState | undefined {
+  if (!dir) return undefined;
+  const want = path.resolve(dir);
+  return getAccounts().find((a) => path.resolve(a.configDir) === want);
+}
+
+/** How the account signs in: long-lived token beats the /login credentials */
+export function authMethod(a: AccountState): "token" | "login" | "none" {
+  if (oauthToken(a)) return "token";
+  return existsSync(path.join(a.configDir, ".credentials.json")) ? "login" : "none";
+}
+
 export function hasCredentials(a: AccountState): boolean {
-  return existsSync(path.join(a.configDir, ".credentials.json"));
+  return authMethod(a) !== "none";
 }
 
 export function hasAnyCredentials(): boolean {
