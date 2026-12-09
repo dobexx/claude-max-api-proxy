@@ -22,7 +22,7 @@
  */
 
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from "fs";
 import path from "path";
 import type { OpenAIChatMessage } from "../types/openai.js";
 
@@ -162,10 +162,48 @@ export function oauthTokenEnvName(name: string): string {
   return `CLAUDE_OAUTH_TOKEN_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
-/** Long-lived OAuth token of the account, if configured */
+/**
+ * File holding a long-lived token set up via the admin API
+ * (POST /admin/token/start + /complete): <configDir>/.oauth-token, mode 0600,
+ * on the persistent volume. The env var takes precedence.
+ */
+export function oauthTokenFile(a: AccountState): string {
+  return path.join(a.configDir, ".oauth-token");
+}
+
+/** Long-lived OAuth token of the account, if configured (env var, else token file) */
 export function oauthToken(a: AccountState): string | undefined {
   const v = process.env[oauthTokenEnvName(a.name)]?.trim();
-  return v ? v : undefined;
+  if (v) return v;
+  try {
+    const f = readFileSync(oauthTokenFile(a), "utf8").trim();
+    return f ? f : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where the token comes from (for /admin/accounts; never the token itself) */
+export function oauthTokenSource(a: AccountState): "env" | "file" | null {
+  if (process.env[oauthTokenEnvName(a.name)]?.trim()) return "env";
+  return oauthToken(a) ? "file" : null;
+}
+
+/** Store a token in the account's token file (atomic, 0600) */
+export function saveOAuthToken(a: AccountState, token: string): void {
+  mkdirSync(a.configDir, { recursive: true, mode: 0o700 });
+  const file = oauthTokenFile(a);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, token.trim() + "\n", { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** Remove the token file (the /login credentials take over again). True if one existed. */
+export function removeOAuthToken(a: AccountState): boolean {
+  const file = oauthTokenFile(a);
+  if (!existsSync(file)) return false;
+  rmSync(file, { force: true });
+  return true;
 }
 
 /** Account that owns a CLI config dir (multi-account mode only) */

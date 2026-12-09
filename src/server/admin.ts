@@ -28,6 +28,7 @@ import {
   defaultAccount,
   hasCredentials,
   authMethod,
+  oauthTokenSource,
   loginInfo,
   activeChatCount,
   switchThreshold,
@@ -36,6 +37,7 @@ import {
 } from "../accounts/pool.js";
 import { queryUsage, refreshAccount, parseUsage as parseUsageText } from "../accounts/usage.js";
 import { apiStatus } from "../api/accounts.js";
+import { registerSetupTokenRoutes } from "./setup-token.js";
 
 type ReloginState = "idle" | "awaiting_code" | "success" | "failed";
 
@@ -102,6 +104,7 @@ function extractUrl(text: string): string | null {
 
 export function createAdminRouter(): Router {
   const router = Router();
+  registerSetupTokenRoutes(router);
 
   /**
    * POST /admin/relogin/start
@@ -385,6 +388,7 @@ export function createAdminRouter(): Router {
         config_dir: a.configDir,
         logged_in: hasCredentials(a),
         auth: authMethod(a),
+        ...(authMethod(a) === "token" ? { token_source: oauthTokenSource(a) } : {}),
         ...(authMethod(a) === "login" ? loginSummary(a) : {}),
         status: a.status,
         percent_used: a.utilization === null ? null : Math.round(a.utilization * 100),
