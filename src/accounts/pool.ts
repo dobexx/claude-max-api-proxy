@@ -185,6 +185,36 @@ export function hasCredentials(a: AccountState): boolean {
   return authMethod(a) !== "none";
 }
 
+export interface LoginInfo {
+  /** Why the /login session is over (e.g. "time_limit", "no access token"), null = active */
+  ended: string | null;
+  /** Unix ms when the /login session reaches its fixed maximum lifetime */
+  endsAt: number | null;
+}
+
+/**
+ * State of the /login credentials, read from .credentials.json (no secrets
+ * leave this function). A /login session has a fixed maximum lifetime that
+ * refreshing does not extend; when it is reached the CLI empties the tokens
+ * and sets loginEnded - while "claude --print /usage" still exits 0.
+ * Returns null if there is no readable credentials file.
+ */
+export function loginInfo(a: AccountState): LoginInfo | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path.join(a.configDir, ".credentials.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const o = ((raw as { claudeAiOauth?: unknown })?.claudeAiOauth ?? {}) as Record<string, unknown>;
+  const endsAt = typeof o.refreshTokenExpiresAt === "number" && o.refreshTokenExpiresAt > 0 ? o.refreshTokenExpiresAt : null;
+  let ended: string | null = null;
+  if (o.loginEnded) ended = typeof o.loginEnded === "string" ? o.loginEnded : "ended";
+  else if (typeof o.accessToken !== "string" || o.accessToken.trim() === "") ended = "no access token";
+  else if (endsAt !== null && endsAt <= Date.now()) ended = "time_limit";
+  return { ended, endsAt };
+}
+
 export function hasAnyCredentials(): boolean {
   return getAccounts().some(hasCredentials);
 }

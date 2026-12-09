@@ -28,6 +28,7 @@ import {
   defaultAccount,
   hasCredentials,
   authMethod,
+  loginInfo,
   activeChatCount,
   switchThreshold,
   markHealthy,
@@ -62,6 +63,16 @@ function resetSession(): void {
 
 function isExpired(s: ReloginSession): boolean {
   return Date.now() - s.startedAt > SESSION_TIMEOUT_MS;
+}
+
+/** Admin view of a /login session: when it ends, or that it has ended */
+function loginSummary(a: AccountState): { login_ends_at?: string; login_ended?: string } {
+  const info = loginInfo(a);
+  if (!info) return {};
+  return {
+    ...(info.endsAt ? { login_ends_at: new Date(info.endsAt).toISOString() } : {}),
+    ...(info.ended ? { login_ended: info.ended } : {}),
+  };
 }
 
 /**
@@ -374,6 +385,7 @@ export function createAdminRouter(): Router {
         config_dir: a.configDir,
         logged_in: hasCredentials(a),
         auth: authMethod(a),
+        ...(authMethod(a) === "login" ? loginSummary(a) : {}),
         status: a.status,
         percent_used: a.utilization === null ? null : Math.round(a.utilization * 100),
         resets_at: a.resetsAt ? new Date(a.resetsAt).toISOString() : null,

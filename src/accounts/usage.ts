@@ -9,6 +9,8 @@ import { execFile } from "child_process";
 import {
   getAccounts,
   hasCredentials,
+  authMethod,
+  loginInfo,
   setUtilization,
   markAuthFailed,
   markBlocked,
@@ -88,6 +90,57 @@ export function queryUsage(a: AccountState, timeoutMs = 20_000): Promise<Record<
   });
 }
 
+/** Warn this long before a /login session reaches its maximum lifetime */
+const LOGIN_END_WARN_MS = 7 * 24 * 3600_000;
+const lastEndWarning = new Map<string, number>();
+const lastNoUsageWarning = new Map<string, number>();
+
+function warnDaily(map: Map<string, number>, key: string, line: string): void {
+  const now = Date.now();
+  if (now - (map.get(key) ?? 0) < 24 * 3600_000) return;
+  map.set(key, now);
+  console.warn(line);
+}
+
+/** Log (once a day) when a /login session ends within a week. Log only. */
+function warnLoginEnding(a: AccountState): void {
+  if (authMethod(a) !== "login") return;
+  const info = loginInfo(a);
+  if (!info?.endsAt || info.ended) return;
+  const left = info.endsAt - Date.now();
+  if (left > LOGIN_END_WARN_MS) return;
+  const days = Math.max(0, Math.floor(left / (24 * 3600_000)));
+  warnDaily(
+    lastEndWarning,
+    a.name,
+    `[Accounts] ${a.name}: login ends ${new Date(info.endsAt).toISOString()} (in ${days} days) - ` +
+      `relogin via /admin/relogin/start?account=${a.name} or set a long-lived token`
+  );
+}
+
+/**
+ * /usage answered (exit 0) but without utilization lines. With /login
+ * credentials that means the login is gone: the CLI then prints only the
+ * cost overview. Keeping the last known numbers would leave a dead account
+ * "ok" (seen: 2 days unnoticed). A long-lived token is only judged by
+ * what /usage says, since there is no credentials file to look at.
+ */
+function handleMissingUsage(a: AccountState, raw: string): void {
+  if (authMethod(a) === "login") {
+    const info = loginInfo(a);
+    markAuthFailed(
+      a,
+      info?.ended ? `login ended (${info.ended})` : "/usage returned no utilization - login probably expired"
+    );
+    return;
+  }
+  if (AUTH_TEXT_RE.test(raw)) {
+    markAuthFailed(a, raw);
+    return;
+  }
+  warnDaily(lastNoUsageWarning, a.name, `[Accounts] ${a.name}: /usage returned no utilization - keeping the last known value`);
+}
+
 /** Poll one account and update its state. Never throws. */
 export async function refreshAccount(a: AccountState): Promise<void> {
   if (!hasCredentials(a)) return;
@@ -98,6 +151,9 @@ export async function refreshAccount(a: AccountState): Promise<void> {
       setUtilization(a, p / 100);
       // The usage numbers came from Anthropic: login works, no outage block
       if (a.status === "auth_failed" || a.status === "blocked") markHealthy(a);
+      warnLoginEnding(a);
+    } else {
+      handleMissingUsage(a, String(data.raw ?? ""));
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

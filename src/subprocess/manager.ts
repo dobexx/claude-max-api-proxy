@@ -260,6 +260,8 @@ export function isAuthError(stderr: string, exitCode: number | null): boolean {
     text.includes("could not be refreshed") ||
     (text.includes("401") && text.includes("unauthorized")) ||
     text.includes("oauth token has expired") ||
+    text.includes("login reached its time limit") ||
+    text.includes("login expired") ||
     text.includes("token expired") ||
     text.includes("invalid oauth token") ||
     (text.includes("not logged in") && text.includes("claude")) ||
