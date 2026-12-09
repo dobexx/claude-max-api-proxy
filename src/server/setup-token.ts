@@ -34,7 +34,7 @@ import {
   saveOAuthToken,
   type AccountState,
 } from "../accounts/pool.js";
-import { bindingPercent, queryUsage, refreshAccount } from "../accounts/usage.js";
+import { refreshAccount } from "../accounts/usage.js";
 
 type TokenState = "awaiting_code" | "verifying" | "success" | "failed";
 
@@ -112,16 +112,18 @@ function resolveTokenAccount(name: string): AccountState | string {
   return a ?? `Unknown account "${name}"`;
 }
 
-/** Check the new token: does /usage answer with percentages? (No secrets in the result) */
+/**
+ * Check the new token with a usage ping (a token gets no numbers from
+ * /usage): does a request go through, and what utilization does it report?
+ * No secrets in the result.
+ */
 async function verify(a: AccountState): Promise<{ usage_ok: boolean; percent_used: number | null; note?: string }> {
-  try {
-    const data = await queryUsage(a);
-    const p = bindingPercent(data);
-    if (p === null) return { usage_ok: false, percent_used: null, note: "/usage answered without percentages" };
-    return { usage_ok: true, percent_used: p };
-  } catch (err) {
-    return { usage_ok: false, percent_used: null, note: redact(String(err instanceof Error ? err.message : err)).slice(0, 200) };
+  await refreshAccount(a, true);
+  if (a.status === "auth_failed" || a.status === "blocked") {
+    return { usage_ok: false, percent_used: null, note: redact(a.detail ?? a.status).slice(0, 200) };
   }
+  if (a.utilization === null) return { usage_ok: false, percent_used: null, note: "no utilization reported" };
+  return { usage_ok: true, percent_used: Math.round(a.utilization * 100) };
 }
 
 export function registerSetupTokenRoutes(router: Router): void {
@@ -310,7 +312,6 @@ export function registerSetupTokenRoutes(router: Router): void {
           ? `Token saved and active - /usage: ${check.percent_used} % used`
           : `Token saved - /usage check: ${check.note ?? "no numbers"}`;
         if (check.usage_ok) markHealthy(account);
-        void refreshAccount(account);
         if (!res.headersSent) {
           res.json({
             state: "success",
@@ -357,7 +358,7 @@ export function registerSetupTokenRoutes(router: Router): void {
     }
     const removed = removeOAuthToken(account);
     if (removed) console.log(`[Admin] Long-lived token file removed for account ${account.name}`);
-    void refreshAccount(account);
+    void refreshAccount(account, true);
     res.json({ account: account.name, removed, token_source: oauthTokenSource(account) });
   });
 }

@@ -33,6 +33,13 @@ if (args.includes("/usage")) {
   else process.stdout.write("Current week (all models): 10% used · resets Dec 13, 11am (UTC)\n");
   process.exit(0);
 }
+if (args.includes("haiku") && args.includes("stream-json")) {
+  const ok = (process.env.CLAUDE_CODE_OAUTH_TOKEN || "").startsWith("sk-ant-oat01-TEST");
+  const u = ok ? 0.55 : 0.1;
+  process.stdout.write(JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: { seven_day: { utilization: u, resetsAt: Math.floor(Date.now() / 1000) + 86400 } } } }) + "\n");
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\n");
+  process.exit(0);
+}
 if (args[0] === "setup-token") {
   if (process.env.FAKE_MARK) fs.writeFileSync(process.env.FAKE_MARK, process.env.CLAUDE_CODE_OAUTH_TOKEN ? "inherited" : "clean");
   process.stdout.write("\x1b[1mWelcome\x1b[0m\nBrowser didn't open? Use the url below to sign in\n");

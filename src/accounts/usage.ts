@@ -5,7 +5,8 @@
  * so new chats are placed on fresh numbers.
  */
 
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
+import os from "os";
 import {
   getAccounts,
   hasCredentials,
@@ -15,11 +16,12 @@ import {
   markAuthFailed,
   markBlocked,
   markHealthy,
+  observeRateLimit,
   setRecoveryHandler,
   authRecheckMs,
   type AccountState,
 } from "./pool.js";
-import { buildCliEnv, isUpstreamBlock } from "../subprocess/manager.js";
+import { buildCliEnv, isAuthError, isUpstreamBlock } from "../subprocess/manager.js";
 
 export interface UsageWindow {
   percent_used: number;
@@ -141,9 +143,106 @@ function handleMissingUsage(a: AccountState, raw: string): void {
   warnDaily(lastNoUsageWarning, a.name, `[Accounts] ${a.name}: /usage returned no utilization - keeping the last known value`);
 }
 
-/** Poll one account and update its state. Never throws. */
-export async function refreshAccount(a: AccountState): Promise<void> {
+/** How often token accounts are pinged (ACCOUNT_TOKEN_PING_MINUTES, default 60) */
+export function tokenPingMs(): number {
+  const v = parseFloat(process.env.ACCOUNT_TOKEN_PING_MINUTES ?? "60");
+  return (Number.isFinite(v) && v >= 1 ? Math.min(v, 24 * 60) : 60) * 60_000;
+}
+/** Failed token accounts are re-pinged at most this often (not every minute: it costs a request) */
+const TOKEN_RECHECK_MS = 5 * 60_000;
+const lastPing = new Map<string, number>();
+
+export interface PingResult {
+  rateLimit: unknown;
+  isError: boolean;
+  text: string;
+  exitCode: number | null;
+}
+
+/**
+ * Minimal model request (Haiku, lean: no system prompt, no tools, no
+ * settings, no MCP, no session file) for accounts where /usage shows no
+ * numbers (long-lived token). Its rate_limit_event carries utilization and
+ * reset time; an error result reveals a revoked token or an outage.
+ */
+export function pingAccount(a: AccountState, timeoutMs = 60_000): Promise<PingResult> {
+  return new Promise((resolve) => {
+    const args = [
+      "--print", "--model", "haiku", "--output-format", "stream-json", "--verbose",
+      "--system-prompt", "", "--tools", "", "--setting-sources", "",
+      "--strict-mcp-config", "--no-session-persistence",
+    ];
+    let out = "";
+    let err = "";
+    let done = false;
+    const proc = spawn(process.env.CLAUDE_BIN || "claude", args, {
+      env: buildCliEnv(a.configDir),
+      cwd: os.tmpdir(),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const finish = (exitCode: number | null, extra = "") => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      let rateLimit: unknown = null;
+      let isError = exitCode !== 0;
+      let text = "";
+      for (const line of out.split("\n")) {
+        try {
+          const j = JSON.parse(line);
+          if (j?.type === "rate_limit_event") rateLimit = j.rate_limit_info;
+          if (j?.type === "result") {
+            isError = !!j.is_error;
+            text = String(j.result ?? "");
+          }
+        } catch {
+          // not a JSON line
+        }
+      }
+      if (isError && !text) text = (err || extra || `exit ${exitCode}`).trim();
+      resolve({ rateLimit, isError, text: text.slice(0, 500), exitCode });
+    };
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      finish(null, "timeout");
+    }, timeoutMs);
+    proc.stdout?.on("data", (c: Buffer) => (out += c.toString()));
+    proc.stderr?.on("data", (c: Buffer) => (err += c.toString()));
+    proc.on("error", (e) => finish(null, e.message));
+    proc.on("close", (code) => finish(code));
+    proc.stdin?.on("error", () => {});
+    proc.stdin?.end("Reply with ok");
+  });
+}
+
+/** Token account: update its state from a ping. Never throws. */
+async function refreshByPing(a: AccountState): Promise<void> {
+  lastPing.set(a.name, Date.now());
+  const r = await pingAccount(a);
+  if (r.rateLimit) observeRateLimit(a, r.rateLimit);
+  if (!r.isError) {
+    if (a.status === "auth_failed" || a.status === "blocked") markHealthy(a);
+    return;
+  }
+  if (isUpstreamBlock(r.text)) markBlocked(a, r.text);
+  else if (isAuthError(r.text, r.exitCode) || AUTH_TEXT_RE.test(r.text)) markAuthFailed(a, r.text);
+  else console.warn(`[Accounts] ${a.name}: usage ping failed - ${r.text.replace(/\s+/g, " ").slice(0, 200)}`);
+  // limit texts are covered by the rate_limit_event (observeRateLimit)
+}
+
+/**
+ * Poll one account and update its state. Never throws.
+ * Token accounts are pinged at most every ACCOUNT_TOKEN_PING_MINUTES unless
+ * `force` (admin refresh, token setup, window reset).
+ */
+export async function refreshAccount(a: AccountState, force = false): Promise<void> {
   if (!hasCredentials(a)) return;
+  if (authMethod(a) === "token") {
+    const since = Date.now() - (lastPing.get(a.name) ?? 0);
+    const interval = a.status === "ok" ? tokenPingMs() : TOKEN_RECHECK_MS;
+    if (force || since >= interval) await refreshByPing(a);
+    return;
+  }
   try {
     const data = await queryUsage(a);
     const p = bindingPercent(data);
@@ -189,7 +288,7 @@ export async function recheckFailedLogins(): Promise<void> {
 /** Start periodic polling (ACCOUNT_POLL_MINUTES, default 10, 0 = off) */
 export function startUsagePolling(): void {
   if (pollTimer || recheckTimer || getAccounts().length === 0) return;
-  setRecoveryHandler((a) => void refreshAccount(a));
+  setRecoveryHandler((a) => void refreshAccount(a, true));
   const minutes = parseFloat(process.env.ACCOUNT_POLL_MINUTES ?? "10");
   void refreshAll();
   const recheck = authRecheckMs();

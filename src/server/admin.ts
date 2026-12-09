@@ -291,7 +291,7 @@ export function createAdminRouter(): Router {
       const acc = getAccount(current.account ?? undefined);
       if (acc && exitCode === 0) {
         markHealthy(acc);
-        void refreshAccount(acc);
+        void refreshAccount(acc, true);
       }
       if (!res.headersSent) {
         res.status(exitCode === 0 ? 200 : 502).json({
@@ -403,7 +403,7 @@ export function createAdminRouter(): Router {
   });
 
   router.post("/accounts/refresh", async (_req, res) => {
-    await Promise.all(getAccounts().map((a) => refreshAccount(a)));
+    await Promise.all(getAccounts().map((a) => refreshAccount(a, true)));
     usageCache.clear();
     res.redirect(303, "/admin/accounts");
   });

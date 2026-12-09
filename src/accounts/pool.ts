@@ -386,6 +386,15 @@ export function isLimitText(text: string): boolean {
 // ─── Selection ──────────────────────────────────────────────────────
 
 function isUsable(a: AccountState, now: number): boolean {
+  // The window this utilization belongs to has reset: the number is stale.
+  // Without this an idle account (no events, no /usage numbers - e.g. a
+  // long-lived token) would keep its old high value forever.
+  if (a.status === "ok" && a.utilization !== null && a.resetsAt !== null && a.resetsAt <= now) {
+    console.log(`[Accounts] ${a.name}: usage window reset - utilization unknown until the next check`);
+    a.utilization = null;
+    a.resetsAt = null;
+    onRecovered?.(a);
+  }
   if (a.status === "limited" && a.limitedUntil !== null && a.limitedUntil <= now) {
     markHealthy(a);
     a.utilization = null; // unknown after the reset - refreshed by the next event/poll
