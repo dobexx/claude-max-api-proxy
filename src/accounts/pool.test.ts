@@ -264,4 +264,15 @@ describe("usage parsing", () => {
     assert.equal(bindingPercent(s), 95);
     assert.equal(bindingPercent(parseUsage("nothing")), null);
   });
+
+  it("skips extra segments like the day of the week (CLI near the limit)", () => {
+    const d = parseUsage(
+      "You are currently using your subscription to power your Claude Code usage\n\n" +
+        "Current week (all models): 95% used · day 3 of 7 · resets Dec 16, 9am (UTC)\n" +
+        "Current week (Fable): 0% used · resets Dec 16, 9am (UTC)\n"
+    );
+    assert.equal(bindingPercent(d), 95);
+    assert.deepEqual(d.week_all_models, { percent_used: 95, resets: "Dec 16, 9am (UTC)" });
+    assert.deepEqual(parseUsage("Current session: 12% used").session, { percent_used: 12 });
+  });
 });

@@ -33,11 +33,13 @@ export interface UsageWindow {
  *   Current session: 3% used · resets Aug 16, 5:50pm (UTC)
  *   Current week (all models): 7% used · resets Aug 19, 9am (UTC)
  *   Current week (Fable): 0% used · resets Nov 11, 9am (UTC)
+ * Extra segments are skipped - near the limit the CLI adds the position
+ * in the week:
+ *   Current week (all models): 95% used · day 3 of 7 · resets Dec 16, 9am (UTC)
  */
 export function parseUsage(text: string): Record<string, unknown> {
   const result: Record<string, unknown> = { raw: text.trim() };
-  const lineRe =
-    /^(Current session|Current week(?: \(([^)]+)\))?)\s*:\s*(\d+)% used(?:\s*·\s*resets (.+))?$/i;
+  const lineRe = /^(Current session|Current week(?: \(([^)]+)\))?)\s*:\s*(\d+)% used\b(.*)$/i;
 
   for (const line of text.split("\n")) {
     const m = line.trim().match(lineRe);
@@ -49,7 +51,11 @@ export function parseUsage(text: string): Record<string, unknown> {
         ? `week_${scope}`
         : "week_all_models";
     const w: UsageWindow = { percent_used: Number(m[3]) };
-    if (m[4]) w.resets = m[4].trim();
+    const resets = m[4]
+      .split("·")
+      .map((part) => part.trim())
+      .find((part) => /^resets\s/i.test(part));
+    if (resets) w.resets = resets.replace(/^resets\s+/i, "").trim();
     result[key] = w;
   }
   return result;
@@ -128,6 +134,12 @@ function warnLoginEnding(a: AccountState): void {
  * what /usage says, since there is no credentials file to look at.
  */
 function handleMissingUsage(a: AccountState, raw: string): void {
+  // Percent lines the parser did not understand (new CLI wording): the
+  // numbers came from Anthropic, so the login works - never call that expired
+  if (/\d+% used/i.test(raw)) {
+    warnDaily(lastNoUsageWarning, a.name, `[Accounts] ${a.name}: /usage format not recognized - keeping the last known value`);
+    return;
+  }
   if (authMethod(a) === "login") {
     const info = loginInfo(a);
     markAuthFailed(
